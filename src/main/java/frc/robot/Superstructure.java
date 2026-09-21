@@ -8,10 +8,7 @@ package frc.robot;
 
 import static edu.wpi.first.units.Units.*;
 
-import edu.wpi.first.math.filter.Debouncer;
-import edu.wpi.first.math.filter.Debouncer.DebounceType;
 import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.networktables.BooleanPublisher;
 import edu.wpi.first.networktables.BooleanSubscriber;
 import edu.wpi.first.networktables.NetworkTableInstance;
@@ -22,20 +19,15 @@ import edu.wpi.first.wpilibj2.command.SubsystemBase;
 import edu.wpi.first.wpilibj2.command.button.Trigger;
 import frc.lib.WritableTrigger;
 import frc.lib.monitor.MonitorRegistry;
-import frc.lib.util.FieldUtil;
 import frc.robot.subsystems.climber.Climber;
 import frc.robot.subsystems.drive.Drive;
 import frc.robot.subsystems.indexer.Indexer;
 import frc.robot.subsystems.intake.arm.Arm;
 import frc.robot.subsystems.intake.spinner.Spinner;
 import frc.robot.subsystems.shooter.Shooter;
+import frc.robot.subsystems.shooter.Shooter.ShooterState;
 import frc.robot.subsystems.shooter.ShooterConstants;
-import frc.robot.subsystems.shooter.ShooterKinematics;
-import frc.robot.util.Aiming;
-import frc.robot.util.Aiming.AimingResult;
-import frc.robot.util.Util;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Supplier;
 import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
 
@@ -44,10 +36,9 @@ import org.littletonrobotics.junction.Logger;
  *
  * <p>It coordinates the interactions between the Arm, Spinner, Shooter, and Climb subsystems,
  * ensuring that mechanical interlocks are respected (e.g., not deploying the intake while climbing)
- * and managing field-position-based aiming logic.
+ * and running a fixed shooter state when firing.
  */
 public class Superstructure extends SubsystemBase {
-  private final Drive drive;
   private final Climber climb;
   private final Arm arm;
   private final Spinner spinner;
@@ -68,16 +59,8 @@ public class Superstructure extends SubsystemBase {
           .getBooleanTopic(CLEAR_FAULTS_KEY)
           .publish();
 
-  // Aiming Suppliers
-  private final Supplier<AimingResult> hubAiming;
-  private final Supplier<AimingResult> lobAiming;
-
   // System State Variables
   private final WritableTrigger climbMode = new WritableTrigger(false);
-  private final WritableTrigger alignedTrigger = new WritableTrigger(false);
-  private final Debouncer alignedDebouncer = new Debouncer(0.15, DebounceType.kFalling);
-  private AimingResult currentAimingResult = Aiming.NO_TARGET;
-  private boolean targetCanReceive = false;
   private boolean wantsToFire = false;
   private boolean wasFiring = false;
 
@@ -93,77 +76,30 @@ public class Superstructure extends SubsystemBase {
    */
   public Superstructure(
       Drive drive, Climber climb, Arm arm, Spinner spinner, Shooter shooter, Indexer indexer) {
-    this.drive = drive;
     this.climb = climb;
     this.arm = arm;
     this.spinner = spinner;
     this.shooter = shooter;
     this.indexer = indexer;
-
-    this.hubAiming =
-        Aiming.hubAimingSupplier(
-            drive::getPose, drive::getFieldRelativeVelocity, ShooterConstants.SHOOTER_ROBOT_OFFSET);
-
-    this.lobAiming =
-        Aiming.lobAimingSupplier(drive::getPose, ShooterConstants.SHOOTER_ROBOT_OFFSET);
   }
 
   /**
-   * Updates the high-level state of the robot, including aiming calculations based on field
-   * position and determining whether the shooter should be active.
+   * Commands a fixed 2000 RPM, retracted-hood shooter state and runs the firing path whenever firing
+   * is requested.
    */
   @Override
   public void periodic() {
-    Translation2d robotTranslation = drive.getPose().getTranslation();
+    shooter.setShooterState(
+        new ShooterState(RPM.of(2000), ShooterConstants.DEFAULT_STATE.hoodAngle()));
 
-    // Evaluate aiming and automated shooting states
-    if (!climbMode.get()) {
-      // Pre-calculate aiming so we can use dynamic TOF
-      AimingResult maybeHubTarget = hubAiming.get();
-      double dynamicTof =
-          ShooterKinematics.estimateTOF(Meters.of(maybeHubTarget.distanceToTargetMeters()))
-              .in(Seconds);
-
-      // Determine if we are in the Hub Shooting zone
-      if (FieldUtil.flipAllianceIfNeeded(Constants.SHOOTING_ZONE).contains(robotTranslation)
-          && (Util.isHubEnabled(5) || Util.isHubEnabled(dynamicTof))) {
-        currentAimingResult = maybeHubTarget;
-        shooter.setShooterState(
-            ShooterKinematics.calculateShooterState(
-                Meters.of(currentAimingResult.distanceToTargetMeters())));
-        targetCanReceive = Util.isHubEnabled(dynamicTof);
-      }
-      // Determine if we are in the Lobbing zone
-      else if (FieldUtil.flipAllianceIfNeeded(Constants.LOBBING_ZONE).contains(robotTranslation)) {
-        currentAimingResult = lobAiming.get();
-        shooter.setShooterState(ShooterConstants.LOB_STATE);
-        targetCanReceive = true;
-      }
-      // Default state
-      else {
-        currentAimingResult = Aiming.NO_TARGET;
-        targetCanReceive = false;
-      }
-    } else {
-      currentAimingResult = Aiming.NO_TARGET;
-      targetCanReceive = false;
-    }
-
-    // Determine when the shooter flywheel should actively run during a match
-    if (Util.isMatchMode() && !DriverStation.isAutonomous()) {
-      if (currentAimingResult.hasTarget()) {
-        shooter.setRunning();
-      } else {
-        shooter.setStop();
-      }
-    }
-
-    boolean firing = wantsToFire && isReadyToShoot().getAsBoolean();
+    boolean firing = wantsToFire;
     if (firing) {
+      shooter.setRunning();
       indexer.setRunning();
       arm.setOscillate(true);
       spinner.setIntake();
     } else {
+      shooter.setStop();
       indexer.setStop();
       arm.setOscillate(false);
       if (wasFiring) {
@@ -186,23 +122,10 @@ public class Superstructure extends SubsystemBase {
     }
     lastClearFaults = currentClearFaults;
 
-    // Calculate if we're aligned, then debounce it.
-    boolean currentlyAligned =
-        currentAimingResult.hasTarget()
-            && drive.isAlignedWithTarget(currentAimingResult.targetRotation());
-    alignedTrigger.set(alignedDebouncer.calculate(currentlyAligned));
-
     // Logging state to AdvantageKit
     Logger.recordOutput("Superstructure/ClimbMode", climbMode.get());
-    Logger.recordOutput("Superstructure/CurrentAimingResult", currentAimingResult);
-    Logger.recordOutput("Superstructure/IsHubEnabled", Util.isHubEnabled());
-    Logger.recordOutput("Superstructure/HasTarget", currentAimingResult.hasTarget());
-    Logger.recordOutput("Superstructure/IsAligned", alignedTrigger.getAsBoolean());
     Logger.recordOutput("Superstructure/ShooterReady", shooter.isShooterReady().getAsBoolean());
-    Logger.recordOutput("Superstructure/TargetCanReceive", targetCanReceive);
     Logger.recordOutput("Superstructure/WantsToFire", wantsToFire);
-    Logger.recordOutput(
-        "Superstructure/DistanceToTarget", currentAimingResult.distanceToTargetMeters());
   }
 
   /**
@@ -286,32 +209,24 @@ public class Superstructure extends SubsystemBase {
   }
 
   /**
-   * @return A trigger that is true when the robot has a target, is correctly aligned to the
-   *     target's heading, and the shooter flywheel/hood are at their setpoints.
+   * @return A trigger that is true when the shooter flywheel/hood are at their setpoints.
    */
   public Trigger isReadyToShoot() {
-    return alignedTrigger.and(shooter.isShooterReady()).and(() -> targetCanReceive);
+    return shooter.isShooterReady();
   }
 
   /**
-   * @return Whether the superstructure currently has an active aiming target.
+   * @return A trigger that is always false, as the superstructure no longer aims.
    */
   public Trigger hasTarget() {
-    return new Trigger(() -> currentAimingResult.hasTarget());
+    return new Trigger(() -> false);
   }
 
   /**
-   * @return The desired robot rotation for the current aiming target.
+   * @return The zero rotation, as the superstructure no longer aims.
    */
   public Rotation2d getTargetRotation() {
-    return currentAimingResult.targetRotation();
-  }
-
-  /**
-   * @return The desired robot angular velocity feedforward for the current aiming target.
-   */
-  public double getTargetVelocity() {
-    return currentAimingResult.targetVelocityRadPerSec();
+    return Rotation2d.kZero;
   }
 
   /**
