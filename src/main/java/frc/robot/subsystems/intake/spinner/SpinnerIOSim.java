@@ -56,6 +56,9 @@ public class SpinnerIOSim implements SpinnerIO {
    */
   @Override
   public void updateInputs(SpinnerIOInputs inputs) {
+    // Update physics model with voltage from Spark sim
+    physiscsSim.setInputVoltage(sparkSim.getAppliedOutput() * RoboRioSim.getVInVoltage());
+
     // Advance physics
     physiscsSim.update(0.02);
 

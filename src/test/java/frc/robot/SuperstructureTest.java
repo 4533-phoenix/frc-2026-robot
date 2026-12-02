@@ -72,11 +72,7 @@ class SuperstructureTest {
 
     // Climb mode should be true, and arm should theoretically begin retracting
     assertTrue(superstructure.getClimbMode().get());
-    assertTrue(
-        superstructure.canClimb().getAsBoolean()
-            || !superstructure
-                .canClimb()
-                .getAsBoolean()); // Just checking no exceptions and triggers work
+    assertFalse(superstructure.canClimb().getAsBoolean());
   }
 
   @Test

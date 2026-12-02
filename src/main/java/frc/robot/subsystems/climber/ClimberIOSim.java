@@ -65,6 +65,10 @@ public class ClimberIOSim implements ClimberIO {
     var config = createBaseConfig(MOTOR_CURRENT_LIMIT, MOTOR_INVERTED);
     config.limitSwitch.forwardLimitSwitchType(LimitSwitchConfig.Type.kNormallyOpen);
     config.limitSwitch.reverseLimitSwitchType(LimitSwitchConfig.Type.kNormallyOpen);
+    config.limitSwitch.forwardLimitSwitchTriggerBehavior(
+        LimitSwitchConfig.Behavior.kKeepMovingMotor);
+    config.limitSwitch.reverseLimitSwitchTriggerBehavior(
+        LimitSwitchConfig.Behavior.kKeepMovingMotor);
     spark.configure(config, ResetMode.kResetSafeParameters, PersistMode.kNoPersistParameters);
   }
 

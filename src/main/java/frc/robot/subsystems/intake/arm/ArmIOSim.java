@@ -91,6 +91,7 @@ public class ArmIOSim implements ArmIO {
         .reverseSoftLimit(DEPLOYED_POSITION.minus(SOFT_LIMIT_TOLERANCE).in(Radians));
     spark.configure(config, ResetMode.kResetSafeParameters, PersistMode.kNoPersistParameters);
     encoder.setPosition(RETRACTED_POSITION.in(Radians));
+    absEncoderSim.setPosition(RETRACTED_POSITION.in(Radians));
   }
 
   /**

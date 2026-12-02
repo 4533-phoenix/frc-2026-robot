@@ -43,9 +43,10 @@ static inline __attribute__((always_inline)) void update_slot(uint8_t *restrict 
 
   // Odd (busy)
   atomic_store_explicit(seq_ptr, seq + 1, memory_order_release);
+  atomic_thread_fence(memory_order_acq_rel);
 
   // Direct 64-bit copy instead of memcpy and NULL checks
-  *(uint64_t*)(slot + 8) = *(const uint64_t*)data;
+  memcpy(slot + 8, data, 8);
   *(uint64_t*)(slot + 16) = ts;
 
   // Even (stable)

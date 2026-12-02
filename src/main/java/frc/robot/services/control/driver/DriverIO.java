@@ -54,6 +54,7 @@ public interface DriverIO {
     inputs.wantsAim = profile.wantsAim();
     inputs.wantsShoot = profile.wantsShoot();
     inputs.wantsReset = profile.wantsReset();
+    inputs.wantsUnjam = profile.wantsUnjam();
     inputs.connected = profile.isConnected();
   }
 }
